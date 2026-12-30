@@ -1,50 +1,28 @@
 import requests
 import json
-import re
 import os
 
-# --- 新版 Server酱 推送函数 ---
-def sc_send(sendkey, title, desp='', options=None):
-    if not sendkey:
-        return
-    if options is None:
-        options = {}
-    
-    # 判断 sendkey 是否以 'sctp' 开头，并提取数字构造 URL
-    if sendkey.startswith('sctp'):
-        match = re.match(r'sctp(\d+)t', sendkey)
-        if match:
-            num = match.group(1)
-            url = f'https://{num}.push.ft07.com/send/{sendkey}.send'
-        else:
-            print('Invalid sendkey format for sctp')
-            return
-    else:
-        url = f'https://sctapi.ftqq.com/{sendkey}.send'
-        
-    params = {
-        'title': title,
-        'desp': desp,
-        **options
-    }
-    headers = {
-        'Content-Type': 'application/json;charset=utf-8'
-    }
-    try:
-        response = requests.post(url, json=params, headers=headers)
-        return response.json()
-    except Exception as e:
-        print(f"推送请求失败: {e}")
+import serverchan
 
-# --- 配置读取 ---
+
 url = os.environ.get('URL')
 config = os.environ.get('CONFIG')
-SCKEY = os.environ.get('SCKEY')
 
 login_url = f'{url}/auth/login'
 check_url = f'{url}/user/checkin'
 
+
+def mask_user(user):
+    """摘要中脱敏账号，避免完整邮箱出现在推送正文。"""
+    if '@' in user:
+        name, domain = user.split('@', 1)
+        shown = name[:2] + '***' if len(name) > 2 else name[0] + '***'
+        return f'{shown}@{domain}'
+    return user[:2] + '***' if len(user) > 2 else '***'
+
+
 def sign(order, user, pwd):
+    """执行单个账号登录+签到，返回结果字典（不推送）。"""
     session = requests.session()
     header = {
         'origin': url,
@@ -54,48 +32,61 @@ def sign(order, user, pwd):
         'email': user,
         'passwd': pwd
     }
-    
+
+    print(f'=== 账号 {order+1} 进行登录... ===')
+    print(f'账号：{mask_user(user)}')
+
     try:
-        print(f'=== 账号 {order+1} 进行登录... ===')
-        print(f'账号：{user}')
-        
-        # 登录
         res = session.post(url=login_url, headers=header, data=data).text
         response = json.loads(res)
         print(f"登录结果: {response.get('msg')}")
 
-        # 签到
         res2 = session.post(url=check_url, headers=header).text
         result = json.loads(res2)
         content = result.get('msg', '无返回信息')
         print(f"签到结果: {content}")
-
-        # 使用新版函数推送
-        if SCKEY:
-            sc_send(SCKEY, '机场签到成功', content)
-            print('推送成功')
-
+        ok = True
     except Exception as ex:
         content = f'签到失败，错误原因: {ex}'
         print(content)
-        if SCKEY:
-            sc_send(SCKEY, '机场签到异常', content)
-            print('异常推送成功')
-            
+        ok = False
+
     print(f'=== 账号 {order+1} 签到结束 ===\n')
+    return {'order': order + 1, 'user': mask_user(user), 'ok': ok, 'msg': str(content)}
+
+
+def build_summary(results):
+    """把全部账号结果合并成 1 条 Markdown 摘要。"""
+    total = len(results)
+    success = sum(1 for item in results if item['ok'])
+    title = f'机场签到结果：成功 {success}/{total}'
+    lines = [f'### 共 {total} 个账号，成功 {success} 个，失败 {total - success} 个', '']
+    for item in results:
+        status = '成功' if item['ok'] else '失败'
+        lines.append(f"- 账号{item['order']}（{item['user']}）：{status} — {item['msg']}")
+    return title, '\n'.join(lines)
+
 
 if __name__ == '__main__':
+    if not url:
+        print('错误：未设置 URL 环境变量')
+        exit(1)
     if not config:
         print('错误：未设置 CONFIG 环境变量')
-        exit()
-        
+        exit(1)
+
     configs = config.splitlines()
     if len(configs) % 2 != 0 or len(configs) == 0:
         print('配置文件格式错误（账号和密码需成对出现）')
-        exit()
+        exit(1)
 
+    results = []
     user_quantity = len(configs) // 2
     for i in range(user_quantity):
         user = configs[i*2]
         pwd = configs[i*2+1]
-        sign(i, user, pwd)
+        results.append(sign(i, user, pwd))
+
+    # 任务结束只推送 1 条汇总，不逐账号推送
+    title, desp = build_summary(results)
+    serverchan.send(title, desp)
