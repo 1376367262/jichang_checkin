@@ -23,9 +23,13 @@ def mask_user(user):
 
 
 def extract_result(msg):
-    """提取「签到结果：」之后的纯结果文本，兼容 msg 自带前缀。"""
+    """提取「获得了 xxx 流量」作为推送标题；未读到流量时返回空串。"""
     text = str(msg).strip()
-    return re.sub(r'^签到结果\s*[:：]\s*', '', text).strip()
+    text = re.sub(r'^签到结果\s*[:：]\s*', '', text).strip()
+    match = re.search(r'(?:您)?获得了[^。！!；;\n]*?流量[。.]?', text)
+    if match:
+        return re.sub(r'^您', '', match.group(0))
+    return ''
 
 
 def sign(order, user, pwd):
@@ -74,7 +78,12 @@ def build_summary(results):
     success = sum(1 for item in results if item['ok'])
     success_results = [item['result_text'] for item in results
                        if item['ok'] and item.get('result_text')]
-    title = success_results[0] if success_results else '签到失败'
+    if success_results:
+        title = success_results[0]
+    elif any(item['ok'] for item in results):
+        title = '今日已签到'
+    else:
+        title = '签到失败'
     lines = [f'### 共 {total} 个账号，成功 {success} 个，失败 {total - success} 个', '']
     for item in results:
         status = '成功' if item['ok'] else '失败'
