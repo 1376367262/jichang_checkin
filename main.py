@@ -1,6 +1,7 @@
 import requests
 import json
 import os
+import re
 
 import serverchan
 
@@ -19,6 +20,12 @@ def mask_user(user):
         shown = name[:2] + '***' if len(name) > 2 else name[0] + '***'
         return f'{shown}@{domain}'
     return user[:2] + '***' if len(user) > 2 else '***'
+
+
+def extract_result(msg):
+    """提取「签到结果：」之后的纯结果文本，兼容 msg 自带前缀。"""
+    text = str(msg).strip()
+    return re.sub(r'^签到结果\s*[:：]\s*', '', text).strip()
 
 
 def sign(order, user, pwd):
@@ -52,14 +59,22 @@ def sign(order, user, pwd):
         ok = False
 
     print(f'=== 账号 {order+1} 签到结束 ===\n')
-    return {'order': order + 1, 'user': mask_user(user), 'ok': ok, 'msg': str(content)}
+    return {
+        'order': order + 1,
+        'user': mask_user(user),
+        'ok': ok,
+        'msg': str(content),
+        'result_text': extract_result(content) if ok else '',
+    }
 
 
 def build_summary(results):
-    """把全部账号结果合并成 1 条 Markdown 摘要。"""
+    """把全部账号结果合并成 1 条 Markdown 摘要，标题取纯签到结果。"""
     total = len(results)
     success = sum(1 for item in results if item['ok'])
-    title = f'机场签到结果：成功 {success}/{total}'
+    success_results = [item['result_text'] for item in results
+                       if item['ok'] and item.get('result_text')]
+    title = success_results[0] if success_results else '签到失败'
     lines = [f'### 共 {total} 个账号，成功 {success} 个，失败 {total - success} 个', '']
     for item in results:
         status = '成功' if item['ok'] else '失败'
